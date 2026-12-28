@@ -1,0 +1,73 @@
+# nFPM packaging template for caddy-hetzner.
+#
+# scripts/build-deb.sh renders this template (substituting __VERSION__,
+# __CADDY_VERSION__, __STAGE__ and __REPO__) and passes the result to
+# `nfpm package --packager deb`. nFPM itself does not expand environment
+# variables, hence the placeholder substitution.
+name: caddy-hetzner
+arch: amd64
+platform: linux
+version: "__VERSION__"
+version_schema: none
+section: httpd
+priority: optional
+maintainer: hentai-labs <hentai-labs@users.noreply.github.com>
+vendor: hentai-labs
+homepage: https://github.com/hentai-labs/public-apt
+license: Apache-2.0
+description: |
+  Caddy web server with the Hetzner DNS provider compiled in.
+
+  caddy-hetzner is the Caddy web server (upstream __CADDY_VERSION__, Apache-2.0) built
+  with github.com/caddy-dns/hetzner/v2 statically compiled in, so automatic
+  HTTPS can solve ACME DNS-01 challenges through the Hetzner DNS API without
+  dynamic module loading. It ships the Debian caddy systemd units and the stock
+  /etc/caddy/Caddyfile, and replaces the distribution caddy package.
+provides:
+  - caddy
+conflicts:
+  - caddy
+replaces:
+  - caddy
+depends:
+  # The caddy binary is built with CGO_ENABLED=0 (statically linked), so the
+  # only runtime dependency is the CA bundle used for ACME TLS.
+  - ca-certificates
+contents:
+  - src: __STAGE__/usr/bin/caddy
+    dst: /usr/bin/caddy
+    file_info:
+      mode: 0755
+  - src: __STAGE__/lib/systemd/system/caddy.service
+    dst: /lib/systemd/system/caddy.service
+    file_info:
+      mode: 0644
+  - src: __STAGE__/lib/systemd/system/caddy-api.service
+    dst: /lib/systemd/system/caddy-api.service
+    file_info:
+      mode: 0644
+  - src: __STAGE__/etc/caddy/Caddyfile
+    dst: /etc/caddy/Caddyfile
+    type: config
+    file_info:
+      mode: 0644
+  - src: __STAGE__/usr/share/bash-completion/completions/caddy
+    dst: /usr/share/bash-completion/completions/caddy
+    file_info:
+      mode: 0644
+  - src: __STAGE__/usr/share/zsh/vendor-completions/_caddy
+    dst: /usr/share/zsh/vendor-completions/_caddy
+    file_info:
+      mode: 0644
+  - src: __STAGE__/usr/share/fish/vendor_completions.d/caddy.fish
+    dst: /usr/share/fish/vendor_completions.d/caddy.fish
+    file_info:
+      mode: 0644
+  - src: __STAGE__/usr/share/man/man8
+    dst: /usr/share/man/man8
+  - src: __STAGE__/usr/share/doc/caddy-hetzner
+    dst: /usr/share/doc/caddy-hetzner
+scripts:
+  postinstall: __REPO__/packaging/debian/postinst
+  preremove: __REPO__/packaging/debian/prerm
+  postremove: __REPO__/packaging/debian/postrm

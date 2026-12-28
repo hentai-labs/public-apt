@@ -1,0 +1,74 @@
+#!/bin/sh
+# Maintainer script for the caddy-hetzner package.
+#
+# Modeled on dist/scripts/postinstall.sh from the Debian caddy source package
+# 2.6.2-12+deb13u1 (sha256 61e41b0b9aa3409abada3ec3f589592bebb83eb631d2168feca45e8c3614c926).
+# Local changes: every call into deb-systemd-* / systemctl is guarded so the
+# script succeeds with `set -e` in containers without a running systemd, and
+# the service is only started when systemd is actually running.
+set -e
+
+if [ "$1" = "configure" ]; then
+	# Add user and group
+	if ! getent group caddy >/dev/null; then
+		groupadd --system caddy
+	fi
+	if ! getent passwd caddy >/dev/null; then
+		useradd --system \
+			--gid caddy \
+			--create-home \
+			--home-dir /var/lib/caddy \
+			--shell /usr/sbin/nologin \
+			--comment "Caddy web server" \
+			caddy
+	fi
+	if getent group www-data >/dev/null; then
+		usermod -aG www-data caddy
+	fi
+
+	# handle cases where package was installed and then purged;
+	# user and group will still exist but with no home dir
+	if [ ! -d /var/lib/caddy ]; then
+		mkdir -p /var/lib/caddy
+		chown caddy:caddy /var/lib/caddy
+	fi
+
+	# Add log directory with correct permissions
+	if [ ! -d /var/log/caddy ]; then
+		mkdir -p /var/log/caddy
+		chown caddy:caddy /var/log/caddy
+	fi
+fi
+
+if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ] || [ "$1" = "abort-deconfigure" ] || [ "$1" = "abort-remove" ]; then
+	# This will only remove masks created by d-s-h on package removal.
+	if command -v deb-systemd-helper >/dev/null 2>&1; then
+		deb-systemd-helper unmask caddy.service >/dev/null || true
+		deb-systemd-helper unmask caddy-api.service >/dev/null || true
+
+		# was-enabled defaults to true, so new installations run enable.
+		if deb-systemd-helper --quiet was-enabled caddy.service; then
+			# Enables the unit on first installation, creates new
+			# symlinks on upgrades if the unit file has changed.
+			deb-systemd-helper enable caddy.service >/dev/null || true
+			# Only start when systemd is actually running (not in a container).
+			if [ -d /run/systemd/system ] && command -v deb-systemd-invoke >/dev/null 2>&1; then
+				deb-systemd-invoke start caddy.service >/dev/null || true
+			fi
+		else
+			# Update the statefile to add new symlinks (if any), which need to be
+			# cleaned up on purge. Also remove old symlinks.
+			deb-systemd-helper update-state caddy.service >/dev/null || true
+			deb-systemd-helper update-state caddy-api.service >/dev/null || true
+		fi
+	fi
+
+	# Restart only if it was already started
+	if [ -d /run/systemd/system ]; then
+		systemctl --system daemon-reload >/dev/null || true
+		if [ -n "$2" ] && command -v deb-systemd-invoke >/dev/null 2>&1; then
+			deb-systemd-invoke try-restart caddy.service >/dev/null || true
+			deb-systemd-invoke try-restart caddy-api.service >/dev/null || true
+		fi
+	fi
+fi
