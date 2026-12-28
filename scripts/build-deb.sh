@@ -17,9 +17,12 @@
 # The package is produced as dist/caddy-hetzner_<RELEASE_VERSION>_<ARCH>.deb.
 # GOOS/GOARCH are set from ARCH, so the build is deterministic on every host;
 # the verification steps below execute the freshly built binary (caddy
-# version, list-modules, shell completions, man page), so the host must be
+# version, list-modules, shell completions, man page, and the --environ
+# regression test in tests/unit-environ-regression.sh), so the host must be
 # able to run the target architecture - natively (amd64 builder, arm64 runner)
-# or through binfmt/qemu.
+# or through binfmt/qemu. The shipped systemd units and Caddyfile are checked
+# against pinned sha256 values by scripts/check-units.sh, both in the
+# repository and after staging.
 set -euo pipefail
 
 for v in CADDY_VERSION CADDY_DNS_MODULE XCADDY_VERSION NFPM_VERSION RELEASE_VERSION; do
@@ -54,6 +57,9 @@ export GOBIN="$WORK/bin"
 export PATH="$GOBIN:$PATH"
 
 log() { printf '==> %s\n' "$*"; }
+
+log "checking shipped systemd units and Caddyfile against the pinned sha256 values (no --environ)"
+"$ROOT/scripts/check-units.sh"
 
 log "building for linux/${ARCH}: xcaddy ${XCADDY_VERSION}, nfpm ${NFPM_VERSION}"
 go install "github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION}"
@@ -110,6 +116,12 @@ install -m 0755 "$WORK/caddy" "$STAGE/usr/bin/caddy"
 install -m 0644 "$ROOT/packaging/debian/caddy.service" "$STAGE/lib/systemd/system/caddy.service"
 install -m 0644 "$ROOT/packaging/debian/caddy-api.service" "$STAGE/lib/systemd/system/caddy-api.service"
 install -m 0644 "$ROOT/packaging/debian/Caddyfile" "$STAGE/etc/caddy/Caddyfile"
+
+# The staged copies must be byte-identical to the checked repository files
+# (same pins, no --environ) - this is what ends up in the .deb.
+"$ROOT/scripts/check-units.sh" "$STAGE/lib/systemd/system" "$STAGE/etc/caddy/Caddyfile"
+log "regression check: --environ would log HETZNER_DNS_API_TOKEN, the shipped units do not pass it"
+CADDY_BIN="$STAGE/usr/bin/caddy" "$ROOT/tests/unit-environ-regression.sh"
 
 "$STAGE/usr/bin/caddy" completion bash > "$STAGE/usr/share/bash-completion/completions/caddy"
 "$STAGE/usr/bin/caddy" completion zsh > "$STAGE/usr/share/zsh/vendor-completions/_caddy"

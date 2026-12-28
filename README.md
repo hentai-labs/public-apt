@@ -53,7 +53,8 @@ install from `v2.11.9-2` on.
     `caddy version` reports `v2.11.9`, `caddy list-modules` contains
     `dns.providers.hetzner v2.0.1`.
   - `/lib/systemd/system/caddy.service` and
-    `/lib/systemd/system/caddy-api.service` — Debian's unit files, verbatim.
+    `/lib/systemd/system/caddy-api.service` — Debian's unit files with one
+    deliberate change: `--environ` removed from `ExecStart` (see Provenance).
   - `/etc/caddy/Caddyfile` — stock Debian/upstream Caddyfile (conffile).
   - `/usr/share/bash-completion/completions/caddy`,
     `/usr/share/zsh/vendor-completions/_caddy`,
@@ -62,8 +63,9 @@ install from `v2.11.9-2` on.
 - Service account and state: system user/group `caddy` (home
   `/var/lib/caddy`, shell `/usr/sbin/nologin`, added to `www-data` when that
   group exists), `/var/log/caddy`. The main unit runs
-  `caddy run --environ --config /etc/caddy/Caddyfile`; `caddy-api.service` runs
-  `caddy run --environ --resume` for API-driven configurations.
+  `caddy run --config /etc/caddy/Caddyfile`; `caddy-api.service` runs
+  `caddy run --resume` for API-driven configurations. Neither passes
+  `--environ` (see the token section below).
 - The package ships no configuration beyond the stock Caddyfile and no
   credentials. The Hetzner DNS API token is never part of this repository, the
   package or the site.
@@ -82,9 +84,17 @@ example.com {
 }
 ```
 
-The token is read from the environment (`caddy run --environ` passes the unit's
-environment through). Supply it per host, for example with a systemd drop-in
-(`sudo systemctl edit caddy`):
+The token is read from the process environment: systemd hands the variables
+of the unit's `EnvironmentFile=`/`Environment=` settings to the `caddy`
+process, and the Caddyfile reads them with `{env.HETZNER_DNS_API_TOKEN}` —
+no Caddy flag is involved (`--environ` does not pass anything through, it
+only prints the environment to the log). The shipped units therefore
+deliberately do **not** pass `--environ`: it would write
+`HETZNER_DNS_API_TOKEN` into the journal (`journalctl -u caddy`) on every
+start. `caddy-hetzner` up to `2.11.9-2` still carried Debian's
+`ExecStart=... run --environ ...`; upgrade to `2.11.9-3` or later and
+check the journal for the token before rotating it. Supply the token per
+host, for example with a systemd drop-in (`sudo systemctl edit caddy`):
 
 ```ini
 [Service]
@@ -176,6 +186,20 @@ tests/publish-dryrun.sh` keeps the resulting site, and
 `apt-get update` for `amd64` + foreign `arm64` on a Debian host (needs
 `dpkg --add-architecture arm64`, i.e. root in a throwaway container).
 
+`tests/unit-environ-regression.sh` needs only bash (plus `systemd-analyze`
+when installed) and checks the `--environ` fix: the pinned sha256 values and
+`ExecStart` lines of both units via `scripts/check-units.sh` (including the
+proof that `--environ` is the only delta vs the Debian originals), the same
+hashes quoted in this README, `systemd-analyze verify` on both units, and a
+live run of a caddy binary with a dummy `HETZNER_DNS_API_TOKEN` — with
+`--environ` the value shows up in the captured output, without it (as the
+shipped units run) it does not. Set `CADDY_BIN=<binary>` to use a real build;
+without one the test falls back to the clearly labelled simulation
+`tests/mock-caddy-environ.sh`. `scripts/build-deb.sh` runs
+`scripts/check-units.sh` (on the repository files and again on the staged
+package tree) and the regression test with the freshly built binary, so the
+real check executes in CI for both architectures.
+
 ## Cutting a release
 
 - `.github/workflows/apt.yml` is the source of truth for the package pins:
@@ -192,7 +216,9 @@ tests/publish-dryrun.sh` keeps the resulting site, and
 - Alternatively run the workflow manually (`workflow_dispatch`) with the
   `version` input (e.g. `2.11.9-2`), which is validated against the same
   pattern.
-- The workflow then: builds one `.deb` per architecture in the Debian 12 +
+- The workflow then: verifies the shipped systemd units and Caddyfile against
+  the pinned sha256 values (`scripts/check-units.sh`, no `--environ`), builds
+  one `.deb` per architecture in the Debian 12 +
   Go 1.27.5 builder with `xcaddy` (`CGO_ENABLED=0`, `linux/<arch>`) and
   packages it with `nfpm` as `caddy-hetzner_<version>_<arch>.deb` — the
   `amd64` job on `ubuntu-latest`, the `arm64` job on GitHub's `ubuntu-24.04-arm`
@@ -217,14 +243,27 @@ tests/publish-dryrun.sh` keeps the resulting site, and
 
 ## Provenance
 
-- systemd units and stock Caddyfile are copied verbatim from the Debian `caddy`
-  source package `2.6.2-12+deb13u1` and stored in `packaging/debian/`:
+- systemd units and stock Caddyfile come from the Debian `caddy` source
+  package `2.6.2-12+deb13u1` and are stored in `packaging/debian/`. The
+  `Caddyfile` is verbatim. The two units are Debian's files with a **single
+  deliberate change**: `--environ` is removed from `ExecStart` (Debian's
+  originals run `caddy run --environ …`), because `--environ` prints the
+  whole process environment to the log at start-up and would write
+  `HETZNER_DNS_API_TOKEN` from the documented `EnvironmentFile` drop-in into
+  the journal. Nothing else was edited: putting `--environ ` back reproduces
+  the sha256 of the Debian originals (`caddy.service`
+  `df2189b76e606ba16f620a348a4ecab446c6760234363566d473a2a51636ebe7`,
+  `caddy-api.service`
+  `e1522046019c912af380dccfb6ac1a558b4c4df24fe0716bbdc6ad451bb598aa`),
+  which `scripts/check-units.sh` proves at build time together with the
+  pins below (sha256 of the files as shipped, in the repository and in the
+  `.deb`):
   - `caddy.service` — `dist/init/caddy.service`
     (https://sources.debian.org/src/caddy/2.6.2-12+deb13u1/dist/init/caddy.service/),
-    sha256 `df2189b76e606ba16f620a348a4ecab446c6760234363566d473a2a51636ebe7`
+    sha256 `5a20801dab9700f07616c177ddc0ebeb3f42a03d1f7f9d34ff2328bd35a26f68`
   - `caddy-api.service` — `dist/init/caddy-api.service`
     (https://sources.debian.org/src/caddy/2.6.2-12+deb13u1/dist/init/caddy-api.service/),
-    sha256 `e1522046019c912af380dccfb6ac1a558b4c4df24fe0716bbdc6ad451bb598aa`
+    sha256 `012535183fb9b44004328d64d4dee3c997a9f8092af48ea94a54484d09c74454`
   - `Caddyfile` — `dist/config/Caddyfile`
     (https://sources.debian.org/src/caddy/2.6.2-12+deb13u1/dist/config/Caddyfile/),
     sha256 `66177d46fa761acb07208065db9b0274cb1b12c02ac43b9bfc9857b698b1ccfe`
