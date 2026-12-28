@@ -88,7 +88,7 @@ else
 		grep -qx '\[Service\]' "$u" || fail "$u: missing [Service]"
 		grep -qx '\[Install\]' "$u" || fail "$u: missing [Install]"
 		grep -qx 'Type=notify' "$u" || fail "$u: Type=notify missing"
-		bad="$(grep -v -E '^($|#|\[[A-Za-z]+\]|[A-Za-z]+=.*)$' "$u" || true)"
+		bad="$(grep -v -E '^($|#.*|\[[A-Za-z]+\]|[A-Za-z]+=.*)$' "$u" || true)"
 		[ -z "$bad" ] || fail "$u: unparsable lines: $bad"
 		grep -qxE 'ExecStart=/[^ ]+ .*' "$u" || fail "$u: ExecStart format"
 		pass "$(basename "$u"): sections, Key=Value lines, Type=notify and ExecStart format valid (systemd-analyze not available)"
@@ -121,9 +121,11 @@ esac
 cat >"$WORK/Caddyfile" <<EOF
 {
 	admin off
-	http://127.0.0.1:${CADDY_PORT} {
-		respond "ok" 200
-	}
+	http_port ${CADDY_PORT}
+}
+
+http://127.0.0.1:${CADDY_PORT} {
+	respond "ok" 200
 }
 EOF
 
