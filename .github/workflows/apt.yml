@@ -1,7 +1,7 @@
 name: apt
 
-# Builds the caddy-hetzner Debian package and publishes the signed apt
-# repository to GitHub Pages.
+# Builds the caddy-hetzner Debian package for every supported architecture and
+# publishes the signed apt repository to GitHub Pages.
 #
 # Triggers:
 #   - push of a release tag `v<caddy-version-without-v>-<deb-revision>`,
@@ -20,8 +20,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -34,12 +32,14 @@ env:
   CADDY_DNS_MODULE: github.com/caddy-dns/hetzner/v2@v2.0.1
   XCADDY_VERSION: v0.4.7
   NFPM_VERSION: v2.49.2
-  # Builder: Debian 12 (bookworm) + Go 1.27.5 (Caddy v2.11.9 requires Go >= 1.26).
-  # `golang:1.27.5-bookworm` is an archived tag on Docker Hub, pinned by digest.
-  BUILDER_IMAGE: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
-  # Suites published (Debian 12 and Debian 13). Both index the same amd64 pool.
+  # Suites published (Debian 12 and Debian 13). Both index the same pool.
   SUITES: bookworm trixie
-  # Number of Debian package versions kept in the published pool.
+  # Debian architectures built and indexed. amd64 runs on the regular
+  # ubuntu-latest runner; arm64 runs natively on GitHub's free ARM runner for
+  # public repositories, so the package checks execute the real arm64 binary.
+  ARCHES: amd64 arm64
+  # Number of Debian package versions kept in the published pool (all
+  # architectures of a kept version are kept together).
   KEEP_VERSIONS: '5'
   SITE_BASE_URL: https://hentai-labs.github.io/public-apt
   # Fingerprint of the public signing key (`hentai-labs public-apt signing`).
@@ -47,10 +47,28 @@ env:
 
 jobs:
   build:
-    name: Build caddy-hetzner .deb
-    runs-on: ubuntu-latest
+    name: Build caddy-hetzner .deb (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # Builder image for both architectures: Debian 12 (bookworm) + Go 1.27.5
+        # (Caddy v2.11.9 requires Go >= 1.26). `golang:1.27.5-bookworm` is an
+        # archived tag on Docker Hub, pinned by digest. Both digests belong to
+        # that same tag: amd64 uses the multi-arch index digest, arm64 the
+        # linux/arm64/v8 manifest digest of that index (resolved from the
+        # Docker Hub registry, so the arm64 runner pulls the exact arm64 image).
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            image: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            image: golang:1.27.5-bookworm@sha256:ae5b1b9a61c994354fa569b38ad9197e028ef7b56aeaae78135200eceb18bd82
     container:
-      image: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+      image: ${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,13 +81,15 @@ jobs:
         run: scripts/resolve-version.sh
 
       - name: Build package
+        env:
+          ARCH: ${{ matrix.arch }}
         run: scripts/build-deb.sh
 
       - name: Upload package artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: caddy-hetzner-deb
-          path: dist/caddy-hetzner_*_amd64.deb
+          name: caddy-hetzner-deb-${{ matrix.arch }}
+          path: dist/caddy-hetzner_*_${{ matrix.arch }}.deb
           if-no-files-found: error
           retention-days: 7
 
@@ -77,6 +97,10 @@ jobs:
     name: Publish signed apt repository
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -96,10 +120,16 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq apt-utils gnupg
 
-      - name: Download package artifact
+      - name: Download package artifact (amd64)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: caddy-hetzner-deb
+          name: caddy-hetzner-deb-amd64
+          path: dist
+
+      - name: Download package artifact (arm64)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: caddy-hetzner-deb-arm64
           path: dist
 
       - name: Import signing key and verify its fingerprint
@@ -120,7 +150,6 @@ jobs:
           # written to a file and never echoed.
           printf '%s\n' "$APT_SIGNING_PRIVATE_KEY" \
             | gpg --homedir "$gnupghome" --batch --quiet --import
-
           fpr="$(gpg --homedir "$gnupghome" --batch --with-colons --list-secret-keys \
             | awk -F: '$1 == "fpr" { print $10; exit }')"
           if [ "$fpr" != "${SIGNING_KEY_FINGERPRINT}" ]; then
@@ -143,7 +172,9 @@ jobs:
           KEYRING_SRC: keyring.asc
           BASE_URL: ${{ env.SITE_BASE_URL }}
         run: |
-          NEW_DEB="dist/caddy-hetzner_${RELEASE_VERSION}_amd64.deb" scripts/publish.sh
+          NEW_DEB_AMD64="dist/caddy-hetzner_${RELEASE_VERSION}_amd64.deb" \
+          NEW_DEB_ARM64="dist/caddy-hetzner_${RELEASE_VERSION}_arm64.deb" \
+          scripts/publish.sh
 
       - name: Remove temporary signing key
         if: always()

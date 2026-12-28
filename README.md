@@ -3,12 +3,16 @@
 Signed apt repository for the `caddy-hetzner` package, served from GitHub
 Pages: **https://hentai-labs.github.io/public-apt/**
 
-- Suites: `bookworm` (Debian 12) and `trixie` (Debian 13), architecture `amd64`
-  only.
+- Suites: `bookworm` (Debian 12) and `trixie` (Debian 13), architectures
+  `amd64` and `arm64`. Each suite ships a `binary-amd64` and a `binary-arm64`
+  package index over the same package pool; apt picks the entry for the host
+  architecture automatically from the `Architectures` field of `Release`.
 - Package: `caddy-hetzner` — the Caddy web server built from upstream source
   with the Hetzner DNS provider module compiled in (`dns.providers.hetzner`),
   so automatic HTTPS can solve ACME DNS-01 challenges through the Hetzner DNS
-  API without any dynamic module loading.
+  API without any dynamic module loading. Built separately per architecture
+  (amd64 on the regular GitHub-hosted runner, arm64 natively on GitHub's
+  ARM64 runner), with the same pins and checks on both.
 - Current pins: Caddy `v2.11.9`, `github.com/caddy-dns/hetzner/v2@v2.0.1`
   (built with `xcaddy v0.4.7`, packaged with `nfpm v2.49.2`).
 - Signing key: `keyring.asc` at the site root —
@@ -17,7 +21,9 @@ Pages: **https://hentai-labs.github.io/public-apt/**
 
 ## Install
 
-Debian 12 (bookworm) and Debian 13 (trixie), amd64 only:
+Debian 12 (bookworm) and Debian 13 (trixie) on `amd64` or `arm64`
+(including Armbian on a Debian bookworm arm64 userland — use the same
+keyring and sources line, no `[arch=...]` restriction needed):
 
 ```sh
 sudo install -d -m 0755 /etc/apt/keyrings
@@ -29,7 +35,11 @@ sudo apt install caddy-hetzner
 ```
 
 `$(. /etc/os-release && echo "$VERSION_CODENAME")` resolves to `bookworm` on
-Debian 12 and `trixie` on Debian 13.
+Debian 12 and `trixie` on Debian 13. On an `arm64` host `apt install
+caddy-hetzner` installs the `arm64` package (check with `apt-cache policy
+caddy-hetzner`; the candidate line ends in `arm64 Packages`). `v2.11.9-1` was
+published before `arm64` support existed and is `amd64`-only; `arm64` hosts
+install from `v2.11.9-2` on.
 
 ### Package details
 
@@ -37,9 +47,11 @@ Debian 12 and `trixie` on Debian 13.
   package. If the distribution `caddy` package is installed, `apt install
   caddy-hetzner` replaces it (your `/etc/caddy/Caddyfile` is a conffile and is
   kept on upgrade; back it up if you want to be safe).
-- Files:
-  - `/usr/bin/caddy` — static `linux/amd64` binary: `caddy version` reports
-    `v2.11.9`, `caddy list-modules` contains `dns.providers.hetzner v2.0.1`.
+- Files (identical layout on both architectures; only the binary and the
+  files generated from it — completions, man page, changelog — differ):
+  - `/usr/bin/caddy` — static `linux/amd64` or `linux/arm64` binary:
+    `caddy version` reports `v2.11.9`, `caddy list-modules` contains
+    `dns.providers.hetzner v2.0.1`.
   - `/lib/systemd/system/caddy.service` and
     `/lib/systemd/system/caddy-api.service` — Debian's unit files, verbatim.
   - `/etc/caddy/Caddyfile` — stock Debian/upstream Caddyfile (conffile).
@@ -99,13 +111,17 @@ Install a specific version:
 sudo apt install caddy-hetzner=2.11.9-1
 ```
 
-The repository keeps only the **5 most recently published releases** in
-`pool/`. On every publish the previous index is fetched from this site, the
-existing packages are re-collected, the new package is added, only the newest 5
-Debian versions (always including the one being released) are kept, and the
-index is rebuilt from the resulting pool. Rollback (`apt install
-caddy-hetzner=<older-version>`) works within that 5-release window; anything
-older has been removed from the pool and from the index.
+The repository keeps only the **5 most recently published Debian versions**
+in `pool/`, counted over the union of versions across both architectures;
+every architecture's `.deb` of a kept version is kept together (and a version
+published for one architecture only, like the `amd64`-only `2.11.9-1`, is kept
+as that single `.deb`). On every publish the previous per-architecture indexes
+are fetched from this site, the existing packages are re-collected, the new
+`amd64` and `arm64` packages are added (publishing requires both), only the
+newest 5 Debian versions (always including the one being released) are kept,
+and both architectures' indexes are rebuilt from the resulting pool. Rollback
+(`apt install caddy-hetzner=<older-version>`) works within that 5-release
+window; anything older has been removed from the pool and from the index.
 
 ## Verify the repository metadata manually
 
@@ -125,45 +141,70 @@ rm -r "$tmp"
 Both suites must report `Good signature from "hentai-labs public-apt signing"`
 with primary key fingerprint `77D9B32C7AA5F1B45297E53AB8E77594E19FB84B`.
 `Release` carries `Suite`/`Codename` set to the suite name, `Architectures:
-amd64`, `Components: main` and the checksums of `main/binary-amd64/Packages`
-and `Packages.gz`.
+amd64 arm64`, `Components: main` and the checksums of
+`main/binary-amd64/Packages`, `main/binary-amd64/Packages.gz`,
+`main/binary-arm64/Packages` and `main/binary-arm64/Packages.gz`.
 
 ## Repository layout
 
 ```
 keyring.asc                                        public signing key (verification)
-pool/main/c/caddy-hetzner/caddy-hetzner_<version>_amd64.deb
-dists/<suite>/Release                              unsigned release file
+pool/main/c/caddy-hetzner/caddy-hetzner_<version>_<arch>.deb   <arch> = amd64 | arm64
+dists/<suite>/Release                              unsigned release file (Architectures: amd64 arm64)
 dists/<suite>/InRelease                            clearsigned (SHA256) Release
 dists/<suite>/Release.gpg                          armored detached signature
-dists/<suite>/main/binary-amd64/Packages           index for the shared pool
+dists/<suite>/main/binary-amd64/Packages           amd64 stanzas of the shared pool
 dists/<suite>/main/binary-amd64/Packages.gz
+dists/<suite>/main/binary-arm64/Packages           arm64 stanzas of the shared pool
+dists/<suite>/main/binary-arm64/Packages.gz
 ```
 
-`<suite>` is `bookworm` or `trixie`. Both suites index the same amd64 pool:
-the package is built once on Debian 12 (bookworm) and works on Debian 13 too.
+`<suite>` is `bookworm` or `trixie`. Both suites index the same pool: the
+package is built once per architecture on Debian 12 (bookworm) and works on
+Debian 13 too.
+
+## Local dry-run (no GitHub, no Go, no real key)
+
+`tests/publish-dryrun.sh` exercises `scripts/publish.sh` end to end with
+synthetic `amd64`/`arm64` `.deb`s, a locally served copy of a previously
+published site and an ephemeral throwaway signing key: bootstrap over an
+`amd64`-only site, pool retention, re-publishing an older version, recovery
+from a dual-arch site and the failure modes (missing `arm64` package, wrong
+`Architecture`, sha256 mismatch, path traversal). `DRYRUN_KEEP_SITE=<dir>
+tests/publish-dryrun.sh` keeps the resulting site, and
+`tests/apt-dryrun.sh <dir> ../dryrun-keyring.asc` checks it with a real
+`apt-get update` for `amd64` + foreign `arm64` on a Debian host (needs
+`dpkg --add-architecture arm64`, i.e. root in a throwaway container).
 
 ## Cutting a release
 
 - `.github/workflows/apt.yml` is the source of truth for the package pins:
   `CADDY_VERSION`, `CADDY_DNS_MODULE`, `XCADDY_VERSION`, `NFPM_VERSION` and the
-  pinned builder image `golang:1.27.5-bookworm@sha256:…` (Debian 12 + Go 1.27.5,
-  which satisfies Caddy v2.11.9's `go 1.26.0` minimum).
+  pinned builder images `golang:1.27.5-bookworm@sha256:…` (Debian 12 + Go
+  1.27.5, which satisfies Caddy v2.11.9's `go 1.26.0` minimum; one digest of
+  the multi-arch tag for `amd64`, the `linux/arm64/v8` manifest digest of the
+  same tag for `arm64`).
 - To release a new build, bump the pins in a PR and merge it. Then push a tag
-  `v<Caddy version without v>-<deb revision>`, e.g. `v2.11.9-1` for Debian
-  version `2.11.9-1`. The tag **must** match
+  `v<Caddy version without v>-<deb revision>`, e.g. `v2.11.9-2` for Debian
+  version `2.11.9-2`. The tag **must** match
   `^v<CADDY_VERSION without v>-[0-9]+$`; any other tag fails the workflow
   immediately.
 - Alternatively run the workflow manually (`workflow_dispatch`) with the
-  `version` input (e.g. `2.11.9-1`), which is validated against the same
+  `version` input (e.g. `2.11.9-2`), which is validated against the same
   pattern.
-- The workflow then: builds the `.deb` in the Debian 12 + Go 1.27.5 builder
-  with `xcaddy` (`CGO_ENABLED=0`) and packages it with `nfpm`; recovers the
-  previously published pool from this site, retains the newest 5 versions,
-  rebuilds both suites' indexes with `apt-ftparchive`, writes per-suite `Release`
-  files, signs them in a temporary `GNUPGHOME` (`InRelease` clearsigned and
-  `Release.gpg` armored detached, SHA256), and deploys the site with
-  `actions/upload-pages-artifact` + `actions/deploy-pages`.
+- The workflow then: builds one `.deb` per architecture in the Debian 12 +
+  Go 1.27.5 builder with `xcaddy` (`CGO_ENABLED=0`, `linux/<arch>`) and
+  packages it with `nfpm` as `caddy-hetzner_<version>_<arch>.deb` — the
+  `amd64` job on `ubuntu-latest`, the `arm64` job on GitHub's `ubuntu-24.04-arm`
+  runner, where the built arm64 binary itself is executed for the
+  `caddy version` / `list-modules` checks, the shell completions and the man
+  page; recovers the previously published pool from this site (both
+  architecture indexes), retains the newest 5 versions with all their `.deb`s,
+  rebuilds both suites' per-architecture indexes with `apt-ftparchive`, writes
+  per-suite `Release` files (`Architectures: amd64 arm64`), signs them in a
+  temporary `GNUPGHOME` (`InRelease` clearsigned and `Release.gpg` armored
+  detached, SHA256), and deploys the site with `actions/upload-pages-artifact`
+  + `actions/deploy-pages`.
 - Signing uses the repository secret `APT_SIGNING_PRIVATE_KEY` (ASCII-armored
   Ed25519 private key, no passphrase, fingerprint
   `77D9B32C7AA5F1B45297E53AB8E77594E19FB84B`, expires 2031-12-27). The

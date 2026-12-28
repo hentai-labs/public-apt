@@ -11,7 +11,15 @@
 #   XCADDY_VERSION     xcaddy tag, e.g. v0.4.7
 #   NFPM_VERSION       nfpm tag, e.g. v2.49.2
 #   RELEASE_VERSION    Debian package version, e.g. 2.11.9-1
+#   ARCH               optional Debian architecture, amd64 (default) or arm64
 #   OUTDIR             optional output directory (default <repo>/dist)
+#
+# The package is produced as dist/caddy-hetzner_<RELEASE_VERSION>_<ARCH>.deb.
+# GOOS/GOARCH are set from ARCH, so the build is deterministic on every host;
+# the verification steps below execute the freshly built binary (caddy
+# version, list-modules, shell completions, man page), so the host must be
+# able to run the target architecture - natively (amd64 builder, arm64 runner)
+# or through binfmt/qemu.
 set -euo pipefail
 
 for v in CADDY_VERSION CADDY_DNS_MODULE XCADDY_VERSION NFPM_VERSION RELEASE_VERSION; do
@@ -20,6 +28,15 @@ for v in CADDY_VERSION CADDY_DNS_MODULE XCADDY_VERSION NFPM_VERSION RELEASE_VERS
 		exit 1
 	}
 done
+
+ARCH="${ARCH:-amd64}"
+case "$ARCH" in
+	amd64 | arm64) ;;
+	*)
+		echo "ERROR: ARCH must be amd64 or arm64, got '${ARCH}'" >&2
+		exit 1
+		;;
+esac
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTDIR="${OUTDIR:-$ROOT/dist}"
@@ -30,19 +47,20 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/caddy-hetzner.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 # Static build: the package then depends only on ca-certificates and the same
-# binary is usable on both bookworm and trixie.
+# binary is usable on both bookworm and trixie. GOOS/GOARCH for the Caddy build
+# come from ARCH (the xcaddy/nfpm tools themselves are built for the host).
 export CGO_ENABLED=0
 export GOBIN="$WORK/bin"
 export PATH="$GOBIN:$PATH"
 
 log() { printf '==> %s\n' "$*"; }
 
-log "installing xcaddy ${XCADDY_VERSION} and nfpm ${NFPM_VERSION}"
+log "building for linux/${ARCH}: xcaddy ${XCADDY_VERSION}, nfpm ${NFPM_VERSION}"
 go install "github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION}"
 go install "github.com/goreleaser/nfpm/v2/cmd/nfpm@${NFPM_VERSION}"
 
-log "building Caddy ${CADDY_VERSION} with ${CADDY_DNS_MODULE}"
-if ! xcaddy build "$CADDY_VERSION" --with "$CADDY_DNS_MODULE" --output "$WORK/caddy" > "$WORK/xcaddy.log" 2>&1; then
+log "building Caddy ${CADDY_VERSION} with ${CADDY_DNS_MODULE} for linux/${ARCH}"
+if ! GOOS=linux GOARCH="$ARCH" xcaddy build "$CADDY_VERSION" --with "$CADDY_DNS_MODULE" --output "$WORK/caddy" > "$WORK/xcaddy.log" 2>&1; then
 	tail -n 40 "$WORK/xcaddy.log" >&2
 	echo "ERROR: xcaddy build failed" >&2
 	exit 1
@@ -110,6 +128,7 @@ gzip -9n "$STAGE/usr/share/doc/caddy-hetzner/changelog"
 sed \
 	-e "s|__VERSION__|${RELEASE_VERSION}|g" \
 	-e "s|__CADDY_VERSION__|${CADDY_VERSION}|g" \
+	-e "s|__ARCH__|${ARCH}|g" \
 	-e "s|__STAGE__|${STAGE}|g" \
 	-e "s|__REPO__|${ROOT}|g" \
 	"$ROOT/packaging/nfpm.yaml.in" > "$WORK/nfpm.yaml"
@@ -117,10 +136,19 @@ sed \
 log "packaging .deb with nfpm ${NFPM_VERSION}"
 nfpm package --config "$WORK/nfpm.yaml" --target "$OUTDIR" --packager deb
 
-DEB="$OUTDIR/caddy-hetzner_${RELEASE_VERSION}_amd64.deb"
+DEB="$OUTDIR/caddy-hetzner_${RELEASE_VERSION}_${ARCH}.deb"
 [ -f "$DEB" ] || {
 	echo "ERROR: expected package ${DEB} was not produced" >&2
 	exit 1
 }
-log "created ${DEB}"
+for field in "Package=caddy-hetzner" "Version=${RELEASE_VERSION}" "Architecture=${ARCH}"; do
+	key="${field%%=*}"
+	want="${field#*=}"
+	got="$(dpkg-deb -f "$DEB" "$key")"
+	if [ "$got" != "$want" ]; then
+		echo "ERROR: ${DEB} control field ${key} is '${got}', expected '${want}'" >&2
+		exit 1
+	fi
+done
+log "created ${DEB} (Package caddy-hetzner, Version ${RELEASE_VERSION}, Architecture ${ARCH})"
 sha256sum "$DEB"

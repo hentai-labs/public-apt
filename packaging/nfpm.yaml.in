@@ -1,11 +1,13 @@
 # nFPM packaging template for caddy-hetzner.
 #
 # scripts/build-deb.sh renders this template (substituting __VERSION__,
-# __CADDY_VERSION__, __STAGE__ and __REPO__) and passes the result to
+# __CADDY_VERSION__, __ARCH__, __STAGE__ and __REPO__) and passes the result to
 # `nfpm package --packager deb`. nFPM itself does not expand environment
 # variables, hence the placeholder substitution.
 name: caddy-hetzner
-arch: amd64
+# Debian architecture of the package (amd64 or arm64), set by scripts/build-deb.sh
+# from ARCH. Everything else in the package is identical between architectures.
+arch: __ARCH__
 platform: linux
 version: "__VERSION__"
 version_schema: none
