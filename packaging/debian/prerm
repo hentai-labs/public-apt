@@ -1,0 +1,20 @@
+#!/bin/sh
+# Maintainer script for the caddy-hetzner package.
+#
+# Modeled on dist/scripts/preremove.sh from the Debian caddy source package
+# 2.6.2-12+deb13u1 (sha256 7bc9264d9c99efd82ed9527b7a827f407abf970744a7f7925ed57081d79e8401).
+# Local changes: the units are also disabled (not only stopped) before removal,
+# the commands are guarded so the script succeeds without a running systemd,
+# and upgrades (`prerm upgrade ...`) are left untouched.
+set -e
+
+if [ "$1" = "remove" ] || [ "$1" = "deconfigure" ]; then
+	if [ -d /run/systemd/system ] && command -v deb-systemd-invoke >/dev/null 2>&1; then
+		deb-systemd-invoke stop caddy.service >/dev/null || true
+		deb-systemd-invoke stop caddy-api.service >/dev/null || true
+	fi
+	if command -v deb-systemd-helper >/dev/null 2>&1; then
+		deb-systemd-helper disable caddy.service >/dev/null || true
+		deb-systemd-helper disable caddy-api.service >/dev/null || true
+	fi
+fi

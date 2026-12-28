@@ -1,0 +1,166 @@
+name: apt
+
+# Builds the caddy-hetzner Debian package and publishes the signed apt
+# repository to GitHub Pages.
+#
+# Triggers:
+#   - push of a release tag `v<caddy-version-without-v>-<deb-revision>`,
+#     e.g. `v2.11.9-1` (must match the pinned CADDY_VERSION below)
+#   - manual workflow_dispatch with input `version` (e.g. `2.11.9-1`)
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Debian package version to publish, e.g. 2.11.9-1'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  # Source of truth for the package contents. Bump these in a PR, then push a
+  # matching tag (v2.11.9-<N>) or dispatch with the matching version input.
+  CADDY_VERSION: v2.11.9
+  CADDY_DNS_MODULE: github.com/caddy-dns/hetzner/v2@v2.0.1
+  XCADDY_VERSION: v0.4.7
+  NFPM_VERSION: v2.49.2
+  # Builder: Debian 12 (bookworm) + Go 1.27.5 (Caddy v2.11.9 requires Go >= 1.26).
+  # `golang:1.27.5-bookworm` is an archived tag on Docker Hub, pinned by digest.
+  BUILDER_IMAGE: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+  # Suites published (Debian 12 and Debian 13). Both index the same amd64 pool.
+  SUITES: bookworm trixie
+  # Number of Debian package versions kept in the published pool.
+  KEEP_VERSIONS: '5'
+  SITE_BASE_URL: https://hentai-labs.github.io/public-apt
+  # Fingerprint of the public signing key (`hentai-labs public-apt signing`).
+  SIGNING_KEY_FINGERPRINT: 77D9B32C7AA5F1B45297E53AB8E77594E19FB84B
+
+jobs:
+  build:
+    name: Build caddy-hetzner .deb
+    runs-on: ubuntu-latest
+    container:
+      image: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve and validate release version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: scripts/resolve-version.sh
+
+      - name: Build package
+        run: scripts/build-deb.sh
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: caddy-hetzner-deb
+          path: dist/caddy-hetzner_*_amd64.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Publish signed apt repository
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve and validate release version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: scripts/resolve-version.sh
+
+      - name: Install apt-ftparchive and gnupg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apt-utils gnupg
+
+      - name: Download package artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: caddy-hetzner-deb
+          path: dist
+
+      - name: Import signing key and verify its fingerprint
+        env:
+          APT_SIGNING_PRIVATE_KEY: ${{ secrets.APT_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APT_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "ERROR: repository secret APT_SIGNING_PRIVATE_KEY is not set" >&2
+            exit 1
+          fi
+
+          gnupghome="$(mktemp -d "${RUNNER_TEMP:-/tmp}/gnupg.XXXXXX")"
+          chmod 0700 "$gnupghome"
+          echo "GNUPGHOME=${gnupghome}" >> "$GITHUB_ENV"
+
+          # Import straight from the environment: the private key is never
+          # written to a file and never echoed.
+          printf '%s\n' "$APT_SIGNING_PRIVATE_KEY" \
+            | gpg --homedir "$gnupghome" --batch --quiet --import
+
+          fpr="$(gpg --homedir "$gnupghome" --batch --with-colons --list-secret-keys \
+            | awk -F: '$1 == "fpr" { print $10; exit }')"
+          if [ "$fpr" != "${SIGNING_KEY_FINGERPRINT}" ]; then
+            echo "ERROR: imported signing key fingerprint '${fpr}' does not match expected '${SIGNING_KEY_FINGERPRINT}'" >&2
+            exit 1
+          fi
+          echo "signing key fingerprint verified: ${fpr}"
+
+          keyring_fpr="$(gpg --homedir "$gnupghome" --batch --with-colons --show-keys keyring.asc \
+            | awk -F: '$1 == "fpr" { print $10; exit }')"
+          if [ "$keyring_fpr" != "${SIGNING_KEY_FINGERPRINT}" ]; then
+            echo "ERROR: committed keyring.asc fingerprint '${keyring_fpr}' does not match expected '${SIGNING_KEY_FINGERPRINT}'" >&2
+            exit 1
+          fi
+          echo "committed keyring.asc fingerprint verified: ${keyring_fpr}"
+
+      - name: Assemble, index and sign repository
+        env:
+          SITE_DIR: site
+          KEYRING_SRC: keyring.asc
+          BASE_URL: ${{ env.SITE_BASE_URL }}
+        run: |
+          NEW_DEB="dist/caddy-hetzner_${RELEASE_VERSION}_amd64.deb" scripts/publish.sh
+
+      - name: Remove temporary signing key
+        if: always()
+        run: |
+          if [ -n "${GNUPGHOME:-}" ] && [ -d "$GNUPGHOME" ]; then
+            gpgconf --homedir "$GNUPGHOME" --kill all || true
+            rm -rf -- "$GNUPGHOME"
+          fi
+
+      - name: Configure Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

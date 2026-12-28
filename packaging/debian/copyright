@@ -1,0 +1,62 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: caddy-hetzner
+Source: https://github.com/hentai-labs/public-apt
+Comment: This package is not part of Debian. It repackages the Caddy web server
+ built from upstream source (github.com/caddyserver/caddy/v2) with the Hetzner
+ DNS provider module (github.com/caddy-dns/hetzner/v2) compiled in.
+
+Files: *
+Copyright: hentai-labs <hentai-labs@users.noreply.github.com>
+License: Apache-2.0
+ On Debian systems the full text of the Apache License, Version 2.0 can be
+ found in /usr/share/common-licenses/Apache-2.0.
+
+Files: usr/bin/caddy
+Copyright: 2015-2026 Matthew Holt and The Caddy Authors
+ the Hetzner DNS provider authors
+License: Apache-2.0
+ Caddy is licensed under the Apache License, Version 2.0; the Hetzner DNS
+ provider module (github.com/caddy-dns/hetzner/v2) is licensed under the MIT
+ license. On Debian systems the full text of the Apache License, Version 2.0
+ can be found in /usr/share/common-licenses/Apache-2.0.
+
+Files: lib/systemd/system/caddy.service
+ lib/systemd/system/caddy-api.service
+ etc/caddy/Caddyfile
+Copyright: 2015-2026 Matthew Holt and The Caddy Authors
+License: Apache-2.0
+ Copied verbatim from the Debian caddy source package 2.6.2-12+deb13u1
+ (files dist/init/caddy.service, dist/init/caddy-api.service and
+ dist/config/Caddyfile). On Debian systems the full text of the Apache
+ License, Version 2.0 can be found in /usr/share/common-licenses/Apache-2.0.
+
+Files: usr/share/bash-completion/completions/caddy
+ usr/share/zsh/vendor-completions/_caddy
+ usr/share/fish/vendor_completions.d/caddy.fish
+ usr/share/man/man8/*
+Copyright: 2015-2026 Matthew Holt and The Caddy Authors
+License: Apache-2.0
+ Generated from the built caddy binary (`caddy completion`, `caddy manpage`).
+ On Debian systems the full text of the Apache License, Version 2.0 can be
+ found in /usr/share/common-licenses/Apache-2.0.
+
+Files: debian/*
+Copyright: hentai-labs <hentai-labs@users.noreply.github.com>
+License: MIT
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included in
+ all copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ THE SOFTWARE.

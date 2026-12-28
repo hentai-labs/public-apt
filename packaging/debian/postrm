@@ -1,0 +1,29 @@
+#!/bin/sh
+# Maintainer script for the caddy-hetzner package.
+#
+# Modeled on dist/scripts/postremove.sh from the Debian caddy source package
+# 2.6.2-12+deb13u1 (sha256 168ed13b8ad21e72780561f14d15a7633680269948b4f61598a28f46acbabd62).
+# Local changes: deb-systemd-* and systemctl calls are guarded so the script
+# succeeds with `set -e` in containers without a running systemd.
+set -e
+
+if [ -d /run/systemd/system ]; then
+	systemctl --system daemon-reload >/dev/null || true
+fi
+
+if [ "$1" = "remove" ]; then
+	if command -v deb-systemd-helper >/dev/null 2>&1; then
+		deb-systemd-helper mask caddy.service >/dev/null || true
+		deb-systemd-helper mask caddy-api.service >/dev/null || true
+	fi
+fi
+
+if [ "$1" = "purge" ]; then
+	if command -v deb-systemd-helper >/dev/null 2>&1; then
+		deb-systemd-helper purge caddy.service >/dev/null || true
+		deb-systemd-helper purge caddy-api.service >/dev/null || true
+		deb-systemd-helper unmask caddy.service >/dev/null || true
+		deb-systemd-helper unmask caddy-api.service >/dev/null || true
+	fi
+	rm -rf /var/lib/caddy /var/log/caddy /etc/caddy
+fi
